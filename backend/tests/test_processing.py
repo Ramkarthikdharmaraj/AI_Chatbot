@@ -4,7 +4,7 @@ from docx import Document as DocxDocument
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from app.services.processing import chunks, extract
+from app.services.processing import chunks, extract, validate_file
 
 
 def test_pdf_address_is_searchable_content_with_correct_section_and_page():
@@ -42,3 +42,12 @@ def test_docx_tables_preserve_cell_text_and_heading():
 
     parts = extract(output.getvalue(), "docx")
     assert any("General | 11 AM to 1 PM" in part.text and part.section == "Admissions" for part in parts)
+
+
+def test_markdown_preserves_heading_code_and_table():
+    content = b"# API guide\n## Requests\n```python\nif ready:\n    send()\n```\n\n| Method | Status |\n| --- | --- |\n| GET | 200 |"
+    assert validate_file("guide.markdown", content) == "md"
+    parts = extract(content, "md")
+    assert parts[-1].section == "API guide / Requests"
+    assert "    send()" in parts[-1].text
+    assert "| GET | 200 |" in parts[-1].text

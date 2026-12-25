@@ -16,12 +16,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import Settings
-from .controllers import analytics, auth, chat, documents, health
+from .controllers import analytics, auth, chat, documents, embed, health, integrations
 from .db import Base, make_session_factory
 from .dependencies import RateLimiter
 from . import models  # noqa: F401 - registers SQLAlchemy metadata
-from .services.gemini import GeminiProvider, Provider
+from .integrations.gemini import GeminiProvider, Provider
 from .services.vector_store import IndexRegistry
+from .services.websites import WebsiteAnswerCache
 
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,7 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
     app.state.provider = provider
     app.state.session_factory = session_factory
     app.state.indexes = IndexRegistry(settings.vector_store_dir, settings.embedding_fingerprint, provider)
+    app.state.website_answer_cache = WebsiteAnswerCache()
     app.state.rate_limiter = RateLimiter()
 
     @app.middleware("http")
@@ -82,8 +84,8 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
         CORSMiddleware,
         allow_origins=[value.strip() for value in settings.cors_origins.split(",")],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type", "X-CSRF-Token"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "Authorization"],
     )
 
     @app.exception_handler(StarletteHTTPException)
@@ -110,7 +112,8 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
             "code": "service_unavailable", "message": "Database is temporarily unavailable",
             "request_id": request.state.request_id}})
 
-    for router in (health.router, auth.router, documents.router, chat.router, analytics.router):
+    for router in (health.router, auth.router, documents.router, chat.router,
+                   analytics.router, integrations.router, embed.router):
         app.include_router(router)
     return app
 

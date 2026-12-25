@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Activity, ArrowRight, ArrowUpRight, BookOpen, FileStack, FileText, MessageSquareText, Plus, Sparkles } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, FileStack, FileText, Globe2, MessageSquareText, Plus, Sparkles } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from "recharts";
 import KnowledgeGraph from "@/components/KnowledgeGraph";
 import { Analytics, api } from "@/lib/api";
@@ -64,8 +64,10 @@ export default function OverviewPage() {
       </section>
       <section className="data-card quick-card"><div className="card-heading"><div><span className="card-kicker">GET STARTED</span><h2>Quick actions</h2><p>Keep your work moving</p></div><Sparkles size={19} /></div>
         <Link href="/chat" className="quick-action"><span className="quick-icon mint"><MessageSquareText size={20} /></span><span><strong>Start a conversation</strong><small>Ask anything about your files</small></span><ArrowUpRight size={18} /></Link>
-        <Link href="/upload" className="quick-action"><span className="quick-icon violet"><Plus size={20} /></span><span><strong>Add a document</strong><small>PDF, DOCX, and TXT supported</small></span><ArrowUpRight size={18} /></Link>
+        <Link href="/upload" className="quick-action"><span className="quick-icon violet"><Plus size={20} /></span><span><strong>Add a document</strong><small>PDF, DOCX, TXT, and Markdown</small></span><ArrowUpRight size={18} /></Link>
+        <Link href="/integrations" className="quick-action"><span className="quick-icon mint"><Globe2 size={20} /></span><span><strong>Embed on a website</strong><small>Manage site-specific chatbots</small></span><ArrowUpRight size={18} /></Link>
         <div className="quick-note"><Sparkles size={16} /><span>Lumio cites the document, page, and section behind each grounded answer.</span></div>
+        {data && <div className="quick-note"><Activity size={16} /><span>Gemini usage: {data.summary.input_tokens.toLocaleString()} input and {data.summary.output_tokens.toLocaleString()} output tokens.</span></div>}
       </section>
     </div>
 

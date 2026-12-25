@@ -11,6 +11,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
+    if (window.location.pathname.startsWith("/embed/")) { setLoading(false); return; }
     let active = true;
     api.me().then(value => { if (active) setUser(value); })
       .catch(() => { if (active) setUser(null); })

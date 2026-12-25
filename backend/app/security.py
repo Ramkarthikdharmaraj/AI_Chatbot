@@ -1,4 +1,5 @@
 import hmac
+import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -64,4 +65,30 @@ def set_auth_cookies(response, token: str, csrf: str, settings: Settings):
 def clear_auth_cookies(response):
     response.delete_cookie(ACCESS_COOKIE, path="/")
     response.delete_cookie(CSRF_COOKIE, path="/")
+
+
+def new_website_secret() -> tuple[str, str]:
+    secret = secrets.token_urlsafe(40)
+    return secret, hashlib.sha256(secret.encode()).hexdigest()
+
+
+def verify_website_secret(secret: str, stored_hash: str) -> bool:
+    return hmac.compare_digest(hashlib.sha256(secret.encode()).hexdigest(), stored_hash)
+
+
+def issue_widget_token(website_id: str, visitor_id: str, version: int, settings: Settings) -> str:
+    now = datetime.now(timezone.utc)
+    return jwt.encode({"sub": visitor_id, "website_id": website_id, "version": version,
+                       "iss": f"{settings.jwt_issuer}-embed", "aud": "lumio-widget",
+                       "iat": now, "exp": now + timedelta(minutes=60)},
+                      settings.jwt_secret.get_secret_value(), algorithm="HS256")
+
+
+def decode_widget_token(token: str, settings: Settings) -> dict:
+    claims = jwt.decode(token, settings.jwt_secret.get_secret_value(), algorithms=["HS256"],
+                        issuer=f"{settings.jwt_issuer}-embed", audience="lumio-widget",
+                        options={"require": ["sub", "website_id", "version", "iat", "exp", "iss", "aud"]})
+    if not all(isinstance(claims.get(field), str) for field in ("sub", "website_id")) or not isinstance(claims.get("version"), int):
+        raise InvalidTokenError("Invalid widget claims")
+    return claims
 

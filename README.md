@@ -1,6 +1,6 @@
 # Lumio technical documentation assistant
 
-Lumio is a private, multi-user document assistant built with Next.js, FastAPI, PostgreSQL, FAISS, and Google Gemini. Users can upload PDF, DOCX, and UTF-8 TXT files, ask questions against their own documents, inspect page and section citations, and view document analytics. Gemini is the only chat and embedding provider.
+Lumio is a multi-user document assistant built with Next.js, FastAPI, PostgreSQL, FAISS, and Google Gemini. Users can upload PDF, DOCX, UTF-8 TXT, and Markdown files, ask grounded questions, inspect citations, and view analytics. Owners can share conversations in read-only mode and embed a website-specific chatbot backed by selected documents or all of their completed uploads. Gemini is the only chat and embedding provider. See [WEBSITE_INTEGRATION.md](WEBSITE_INTEGRATION.md) for copy-ready embed instructions.
 
 ## Local setup
 
@@ -42,15 +42,18 @@ The launcher selects the repository-root `.venv` and changes into `backend/` so 
 
 ```text
 frontend/
-  src/app/              Next.js pages: overview, chat, upload, login, register
-  src/components/       app shell, auth context/form, knowledge graph
-  src/lib/              typed API client and Zod validation
+  src/app/              Next.js pages: overview, chat, upload, integrations, embed, auth
+  public/embed.js       external website launcher and inline iframe helper
+  src/components/       app shell, auth, sharing dialogs, Markdown answers, embedded chat
+  src/lib/              typed API client, Zod validation, brand formatting
   src/app/style.css     Tailwind import, themes, responsive UI
 backend/
   app/controllers/      FastAPI HTTP routes (MVC controllers)
   app/schemas/          request/response validation (Pydantic)
   app/models/           SQLAlchemy entities and relationships
-  app/services/         document parsing, retrieval, Gemini, chat, analytics
+  app/repositories/     website-scoped database access
+  app/services/         document parsing, retrieval, chat, analytics, website logic
+  app/integrations/     Gemini chat and embedding adapter
   app/security.py       password hashing, JWT, cookies, CSRF
   app/dependencies.py   authentication, authorization, rate limiting
   app/main.py           app composition, CORS, errors, security headers
@@ -59,21 +62,21 @@ backend/
   tests/                API, security, schema, provider-contract tests
 ```
 
-The frontend validates form input with Zod and calls the FastAPI backend with `credentials: include`. FastAPI validates again with Pydantic, identifies the user from an HttpOnly signed JWT cookie, and enforces ownership in every data query. Upload processing extracts text and headings, writes file and chunk metadata to PostgreSQL, and indexes each user's chunks in a separate FAISS directory. Chat embeds the question with Gemini, searches that user's index, filters by `MIN_RELEVANCE`, and asks Gemini for a structured answer restricted to retrieved excerpts. The response includes cited chunk IDs and metadata, or an unavailable answer with no citations. Analytics and chat history query only records owned by the current user.
+The frontend validates form input with Zod and calls the FastAPI backend with `credentials: include`. FastAPI validates again with Pydantic and identifies the user from an HttpOnly signed JWT cookie. Upload processing extracts text and headings, writes file and chunk metadata to PostgreSQL, and indexes each user's chunks in a separate FAISS directory. Chat embeds the question with Gemini, searches that user's index, filters by `MIN_RELEVANCE`, and asks Gemini for a structured answer restricted to retrieved excerpts. Owners can rename, delete, and share conversations with registered users. Shared users can read the complete conversation and cited excerpts but cannot send messages or change the conversation. Markdown answers render without raw HTML; numeric answer tables can also display a bar chart.
 
 ### Database relationships
 
-The seven application tables are `users`, `conversations`, `messages`, `chat_history`, `uploaded_files`, `user_sessions`, and `document_chunks`. Owner IDs in conversations, files, and history reference `users.id`. Messages reference conversations; history records reference a conversation and its question/answer messages; chunks reference uploaded files. Auth sessions store JWT IDs and revocation state. Deleting a file cascades to its chunks and rebuilds that user's FAISS index.
+The twelve application tables are `users`, `conversations`, `conversation_shares`, `messages`, `chat_history`, `uploaded_files`, `user_sessions`, `document_chunks`, `website_integrations`, `website_documents`, `website_conversations`, and `website_messages`. `website_documents` holds manual, owner-validated assignments; an integration can instead select `all_owner` mode to search all completed documents owned by its account, including future uploads. Website visitors receive separate signed tokens and conversation/message rows. Deleting a conversation removes its messages, history, and shares. Deleting a file cascades to its chunks and website assignments and rebuilds that user's FAISS index. See [DATABASE.md](DATABASE.md) for constraints and relationships.
 
 PostgreSQL tables are created by `alembic upgrade head`; backend startup checks that the database is at the current migration revision. The local database is dedicated to this project. See [DATABASE.md](DATABASE.md) for all relationships, indexes, constraints, and TablePlus instructions.
 
 ## Authentication and security
 
-Registration and login use Argon2 password hashes. Login creates a signed HS256 JWT with issuer, audience, issue time, expiry, ID, and CSRF claim. The JWT is held in an HttpOnly, SameSite=Lax cookie, and its ID is recorded in `user_sessions`. Mutations require a matching `X-CSRF-Token` header and CSRF cookie; the frontend sends it automatically. Logout revokes the JWT ID in PostgreSQL and clears both cookies, so replay of that token fails. Protected routes resolve the current user and active session from the JWT and query files, conversations, analytics, and vectors by owner. Login/register are rate limited by client IP; authenticated mutations are rate limited by user. This limiter is in process and should be replaced with a shared store for a multi-worker deployment.
+Registration and login use Argon2 password hashes. Login creates a signed HS256 JWT with issuer, audience, issue time, expiry, ID, and CSRF claim. The JWT is held in an HttpOnly, SameSite=Lax cookie, and its ID is recorded in `user_sessions`. Mutations require a matching `X-CSRF-Token` header and CSRF cookie; the frontend sends it automatically. Logout revokes the JWT ID in PostgreSQL and clears both cookies, so replay of that token fails. Protected routes resolve the current user and active session from the JWT. Conversation reads allow the owner or an explicitly shared viewer; writes, files, analytics, and vectors remain owner-scoped. Login/register are rate limited by client IP; authenticated mutations are rate limited by user. This limiter is in process and should be replaced with a shared store for a multi-worker deployment.
 
 Sessions issued before the Lumio rename need a fresh sign-in because the cookie names and JWT issuer changed. Stored documents and conversations remain in the database.
 
-CORS allows credentials only for exact configured origins, with no wildcard. Non-local origins require HTTPS and secure cookies. The API adds `nosniff`, no-referrer, frame-denial, and no-store headers. SQLAlchemy binds query values rather than building SQL from user input. Uploaded file paths are generated from IDs under an owner directory; accepted extensions, signatures/containers, size, and extractability are checked. React renders answers and source excerpts as escaped text. Provider keys and database credentials are read from backend environment variables and ignored by Git. Use HTTPS, a shared rate limiter, and durable object/index storage for production.
+CORS allows credentials only for exact configured origins, with no wildcard. Non-local origins require HTTPS and secure cookies. The API adds `nosniff`, no-referrer, frame-denial, and no-store headers. SQLAlchemy binds query values rather than building SQL from user input. Uploaded file paths are generated from IDs under an owner directory; accepted extensions, signatures/containers, size, and extractability are checked. Answers render with Markdown without raw HTML support; source excerpts are escaped text. Provider keys and database credentials are read from backend environment variables and ignored by Git. Use HTTPS, a shared rate limiter, and durable object/index storage for production.
 
 ## API and error contract
 
@@ -88,15 +91,29 @@ CORS allows credentials only for exact configured origins, with no wildcard. Non
 | POST | `/documents/upload` | Authenticated + CSRF | Upload one supported file in `file` field |
 | DELETE | `/documents/{id}` | Authenticated + CSRF | Delete own document and vectors |
 | POST | `/ask` | Authenticated + CSRF | Ask `{ "question": "...", "session_id": null }` |
-| GET | `/sessions` | Authenticated | Own recent conversations |
-| GET | `/sessions/{id}/messages` | Authenticated | Own saved messages and citations |
+| GET | `/sessions` | Authenticated | List owned and explicitly shared conversations |
+| GET | `/sessions/{id}` | Owner or shared viewer | Conversation details and view-only permission |
+| GET | `/sessions/{id}/messages` | Owner or shared viewer | Complete saved conversation and citations |
+| PATCH | `/sessions/{id}` | Owner + CSRF | Rename conversation |
+| DELETE | `/sessions/{id}` | Owner + CSRF | Delete conversation and history |
+| GET | `/sessions/{id}/shares` | Owner | List viewers |
+| POST | `/sessions/{id}/shares` | Owner + CSRF | Share with a registered email |
+| DELETE | `/sessions/{id}/shares/{user_id}` | Owner + CSRF | Revoke view access |
+| GET/POST/PUT/DELETE | `/integrations` and `/integrations/{id}` | Owner; CSRF for writes | Website configuration and revocation |
+| PUT | `/integrations/{id}/documents` | Owner + CSRF | Assign website knowledge base |
+| GET | `/public/integrations/{id}/bootstrap` | Authorized host origin | Issue website-scoped visitor token |
+| POST | `/public/integrations/{id}/server-token` | Server API key | Issue website-scoped visitor token |
+| POST | `/public/chat/ask` | Visitor token | Ask only documents allowed by this website's access mode |
+| GET | `/public/chat/conversations/{id}/messages` | Same visitor token | Read a website visitor transcript |
+| POST | `/integrations/{id}/rotate-key` | Owner + CSRF | Replace the server API key and invalidate visitor tokens |
+| GET | `/integrations/{id}/conversations` | Owner | List visitor conversations and usage |
 | GET | `/analytics` | Authenticated | Own metrics, charts, table, graph |
 
 `/ask` returns `answer`, `found_in_documents`, `sources`, and `session_id`. Each source has `document_id`, `filename`, `page_number`, `section`, `chunk_id`, and `excerpt`. Errors return `{ "error": { "code": "...", "message": "...", "request_id": "..." } }`; invalid requests also include `fields`. The API uses 400 for invalid files, 401 for missing/invalid sessions, 403 for CSRF failures, 404 for data outside the user's workspace, 409 for duplicate accounts, 413 for large uploads, 422 for schema validation, 429 for rate limits, 502 for unverified AI citations, and 503 for provider/index failures. Unexpected errors are logged with a request ID and return a generic 500.
 
 ## Grounding and evaluation
 
-PDF page references are one-based from the original file. DOCX and TXT have no page number. PDF headings use bold text cues, TXT headings use conservative detection, and DOCX uses heading styles and includes table text. If no heading is detected, citations say `Section not identified`. Image-only PDFs require OCR before indexing. The default `MIN_RELEVANCE=0.35` is an initial value, not a validated accuracy guarantee. Review answers, citations, partial questions, conflicting documents, and absent questions on the actual corpus. Retrieved similarity alone cannot prove factual support.
+PDF page references are one-based from the original file. DOCX, TXT, and Markdown have no page number. PDF headings use bold text cues, TXT headings use conservative detection, DOCX uses heading styles and includes table text, and Markdown preserves heading paths, fenced code, and tables. If no heading is detected, citations say `Section not identified`. Image-only PDFs require OCR before indexing. The default `MIN_RELEVANCE=0.35` is an initial value, not a validated accuracy guarantee. Review answers, citations, partial questions, conflicting documents, and absent questions on the actual corpus. Retrieved similarity alone cannot prove factual support.
 
 Create a CSV with `question,present` columns (`1` when the answer is present, `0` when absent). From `backend/`, run `../.venv/bin/python calibrate.py owner@example.com questions.csv` to estimate a threshold for that user's documents, then inspect false positives and cited answers. Recalibrate when the corpus or embedding model changes. Stored FAISS metadata includes the embedding model fingerprint; if the index is missing or incompatible, it is rebuilt from PostgreSQL chunks, which incurs Gemini embedding usage. Keep one backend worker with local FAISS; concurrent workers need coordinated indexing.
 

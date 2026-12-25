@@ -56,8 +56,8 @@ export default function UploadPage() {
         onDrop={event => { event.preventDefault(); setDragging(false); void upload(event.dataTransfer.files); }}>
         <span className="dropzone-icon"><UploadCloud size={27} /></span><strong>Drag and drop your files here</strong><span>or click below to browse your device</span>
         <button type="button" className="button-primary" disabled={busy} onClick={() => inputRef.current?.click()}>{busy ? "Processing…" : "Browse files"}</button>
-        <input ref={inputRef} type="file" multiple accept=".pdf,.docx,.txt" className="sr-only" onChange={event => { void upload(event.target.files); event.target.value = ""; }} />
-        <small>PDF, DOCX, or UTF-8 TXT · Up to 10 MB per file</small></div>
+        <input ref={inputRef} type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown" className="sr-only" onChange={event => { void upload(event.target.files); event.target.value = ""; }} />
+        <small>PDF, DOCX, TXT, or Markdown · Up to 10 MB per file</small></div>
       {progress && <p className="upload-progress" role="status"><CheckCircle2 size={16} /> {progress}</p>}
       {error && <div className="alert-error" role="alert">{error}</div>}
     </section>

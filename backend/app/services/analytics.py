@@ -48,10 +48,14 @@ def get_analytics(session: Session, owner_id: str) -> AnalyticsResponse:
                                .where(ChatSession.owner_id == owner_id, ChatMessage.role == "user")) or 0
     conversations = session.scalar(select(func.count(ChatSession.id))
                                    .where(ChatSession.owner_id == owner_id)) or 0
+    usage = session.execute(select(func.coalesce(func.sum(ChatMessage.input_tokens), 0),
+                                   func.coalesce(func.sum(ChatMessage.output_tokens), 0))
+                            .join(ChatSession).where(ChatSession.owner_id == owner_id)).one()
     return AnalyticsResponse(
         summary={"documents": len(documents), "chunks": len(metadata),
                  "pages": sum(item.page_count for item in analytic_documents),
-                 "questions": questions, "conversations": conversations},
+                 "questions": questions, "conversations": conversations,
+                 "input_tokens": usage[0], "output_tokens": usage[1]},
         file_types=[{"name": name, "count": count} for name, count in file_types.items()],
         uploads=uploads, documents=analytic_documents,
         graph={"nodes": graph_nodes, "edges": graph_edges},

@@ -11,7 +11,7 @@ from docx.table import Table
 from pypdf import PdfReader
 
 
-SUPPORTED = {".pdf", ".docx", ".txt"}
+SUPPORTED = {".pdf", ".docx", ".txt", ".md", ".markdown"}
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class Segment:
 def validate_file(filename: str, data: bytes) -> str:
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED:
-        raise ValueError("Only PDF, DOCX, and TXT files are supported")
+        raise ValueError("Only PDF, DOCX, TXT, and Markdown files are supported")
     if not data:
         raise ValueError("The uploaded file is empty")
     if suffix == ".pdf" and not data.startswith(b"%PDF-"):
@@ -38,12 +38,12 @@ def validate_file(filename: str, data: bytes) -> str:
                     raise ValueError("The DOCX file expands beyond the processing limit")
         except zipfile.BadZipFile as exc:
             raise ValueError("The DOCX file is invalid") from exc
-    if suffix == ".txt":
+    if suffix in {".txt", ".md", ".markdown"}:
         try:
             data.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise ValueError("TXT files must use UTF-8") from exc
-    return suffix[1:]
+            raise ValueError("Text and Markdown files must use UTF-8") from exc
+    return "md" if suffix == ".markdown" else suffix[1:]
 
 
 NUMBERED_HEADING = re.compile(r"^\d+(?:\.\d+)*[.)]\s+[A-Z][^.!?]{2,85}$")
@@ -88,9 +88,9 @@ def text_segments(text: str, page_number: int | None, section: str | None = None
         elif is_heading:
             flush()
             section = line
-            body.append(line)
+            body.append(raw.rstrip())
         else:
-            body.append(line)
+            body.append(raw.rstrip())
     flush()
     return [segment for segment in segments if segment.text]
 
@@ -123,6 +123,8 @@ def extract(data: bytes, file_type: str) -> list[Segment]:
         return segments
     if file_type == "txt":
         return text_segments(data.decode("utf-8"), None)
+    if file_type == "md":
+        return markdown_segments(data.decode("utf-8"))
     document = DocxDocument(io.BytesIO(data))
     segments = []
     section = None
@@ -142,6 +144,40 @@ def extract(data: bytes, file_type: str) -> list[Segment]:
         else:
             segments.append(Segment(value, None, section))
     return segments
+
+
+def markdown_segments(text: str) -> list[Segment]:
+    """Preserve Markdown code fences and tables while tracking heading paths."""
+    result: list[Segment] = []
+    body: list[str] = []
+    headings: list[str] = []
+    fence: str | None = None
+
+    def flush():
+        value = "\n".join(body).strip()
+        if value:
+            result.append(Segment(value, None, " / ".join(headings) or None))
+        body.clear()
+
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        marker = re.match(r"^(`{3,}|~{3,})", stripped)
+        if marker:
+            token = marker.group(1)[0]
+            if fence is None:
+                fence = token
+            elif fence == token:
+                fence = None
+            body.append(line)
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", stripped) if fence is None else None
+        if heading:
+            flush()
+            level = len(heading.group(1))
+            headings = headings[:level - 1] + [heading.group(2)]
+        body.append(line)
+    flush()
+    return result
 
 
 def chunks(segments: list[Segment], size: int, overlap: int) -> list[Segment]:

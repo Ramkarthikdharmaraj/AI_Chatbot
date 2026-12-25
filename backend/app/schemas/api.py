@@ -91,6 +91,35 @@ class SessionSummary(BaseModel):
     title: str
     created_at: datetime
     message_count: int
+    view_only: bool = False
+    owner_name: str | None = None
+
+
+class RenameSessionRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value or CONTROL_PATTERN.search(value):
+            raise ValueError("Enter a valid conversation title")
+        return value
+
+
+class ShareSessionRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def lower_email(cls, value: str) -> str:
+        return value.lower()
+
+
+class SharedUser(BaseModel):
+    id: str
+    email: EmailStr
+    display_name: str
 
 
 class MessageResponse(BaseModel):

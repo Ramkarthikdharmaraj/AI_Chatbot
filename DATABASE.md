@@ -47,7 +47,7 @@ Create a new **PostgreSQL** connection in TablePlus:
 | Database | `ai_chatbot` |
 | SSL | Disabled for this local-only connection |
 
-In TablePlus, choose **Create a new connection → PostgreSQL**, enter those fields, select **Test**, then **Connect**. The seven application tables appear under the `public` schema. The TablePlus role is an administrator for this dedicated local database and can inspect all rows; per-user isolation is enforced on the application API.
+In TablePlus, choose **Create a new connection → PostgreSQL**, enter those fields, select **Test**, then **Connect**. The twelve application tables appear under the `public` schema. The TablePlus role can inspect all rows; per-user and per-website permissions are enforced on the application API.
 
 To view question/answer text from the normalized history table in TablePlus, run:
 
@@ -66,20 +66,25 @@ ORDER BY h.created_at DESC;
 | --- | --- | --- |
 | `users` | `id` | Unique case-insensitive email, display name, Argon2 password hash |
 | `user_sessions` | `id` (JWT ID) | `user_id → users.id`; expiry and revocation |
-| `conversations` | `id` | `owner_id → users.id`; owns messages |
+| `conversations` | `id` | `owner_id → users.id`; optional owner-defined title; owns messages |
+| `conversation_shares` | `id` | `conversation_id → conversations.id`, `user_id → users.id`; unique read-only viewer per conversation |
 | `messages` | `id` | `session_id → conversations.id`; constrained user/assistant role, saved citations |
 | `chat_history` | `id` | `owner_id → users.id`; references one conversation and its question/answer messages |
 | `uploaded_files` | `id` | `owner_id → users.id`; original filename, type, path, processing status |
 | `document_chunks` | `id` | `document_id → uploaded_files.id`; indexed content, page, section, vector reference |
+| `website_integrations` | `id` | `owner_id → users.id`; brand, authorized origins, hashed server key, token version, status, selected/all-owner document mode |
+| `website_documents` | `(website_id, document_id)` | `website_id → website_integrations.id`, `document_id → uploaded_files.id`; assigned knowledge base |
+| `website_conversations` | `id` | `website_id → website_integrations.id`; signed visitor ID and conversation timestamp |
+| `website_messages` | `id` | `conversation_id → website_conversations.id`; visitor/assistant content, sources, Gemini token usage |
 
 Every ownership FK is indexed and non-null. File type, processing status, message role, chunk order, and page values have database constraints. `chat_history` has composite foreign keys that ensure both messages belong to its conversation and owner. Related records use cascade deletion. The original files remain in `backend/uploads/`; FAISS vectors remain in `backend/vector_store/`. PostgreSQL stores their metadata and relationships.
 
-The authentication dependency validates a signed, unrevoked JWT. Every document, conversation, message, analytics, and vector query is scoped to the authenticated user. A user requesting another user's resource receives 404. The PostgreSQL integration test exercises this isolation with temporary accounts and removes them afterward.
+The authentication dependency validates a signed, unrevoked JWT. Documents, analytics, and vectors are scoped to their owner. Conversation reads require ownership or an explicit `conversation_shares` row. Rename, delete, share management, and sending messages require ownership. Website integration management requires its owner. Public website chat uses a separate, short-lived JWT scoped to one website and visitor; retrieved chunks must belong to the owner and either the website's selected documents or all completed owner documents when that website explicitly uses `all_owner` mode. The latter resolves current owner documents at question time, so upload and deletion use the existing document/index pipeline without copying rows or vectors. Users without a share receive 404; shared viewers receive 403 on writes.
 
 ## Verification completed locally
 
-- Alembic revision `ae37f2785467` is at head; `alembic check` reports no ORM/schema drift.
-- The read-only verifier confirms seven application tables, nine foreign-key column relationships, cascade rules, owner constraints, indexes, checks, and uniqueness.
+- Alembic revision `b8c2e4d917a0` adds the website document access mode and is applied to the local database.
+- The read-only verifier checks twelve application tables, sixteen foreign-key column relationships, cascade rules, owner constraints, indexes, checks, and uniqueness.
 - A PostgreSQL-backed FastAPI integration test passed for registration, upload, chat-history persistence, cross-user denial, and deletion. The seed user remains; temporary test users were removed.
 
 The full chatbot still requires a real `GEMINI_API_KEY` in `backend/.env`. Database verification used a deterministic Gemini substitute and did not consume API credits.

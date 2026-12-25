@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Document, DocumentChunk
-from .gemini import Provider
+from ..integrations.gemini import Provider
 
 
 class VectorStore:
@@ -80,16 +80,22 @@ class VectorStore:
         return session.scalars(select(DocumentChunk).join(Document).where(Document.owner_id == self.owner_id)
                                .order_by(DocumentChunk.id)).all()
 
-    def search(self, query: str, k: int) -> list[tuple[int, float]]:
+    def search(self, query: str, k: int, allowed_ids: set[int] | None = None) -> list[tuple[int, float]]:
         with self.lock:
-            if self.index is None:
+            if self.index is None or allowed_ids is not None and not allowed_ids:
                 return []
             vector = np.asarray(self.provider.embed([query]), dtype="float32")
             if vector.shape != (1, self.index.d):
                 raise ValueError("Query embedding dimension does not match the stored index")
             faiss.normalize_L2(vector)
-            scores, ids = self.index.search(vector, k)
-            return [(int(row_id), float(score)) for row_id, score in zip(ids[0], scores[0]) if row_id >= 0]
+            limit = min(self.index.ntotal, k if allowed_ids is None else max(k * 4, 20))
+            while True:
+                scores, ids = self.index.search(vector, limit)
+                hits = [(int(row_id), float(score)) for row_id, score in zip(ids[0], scores[0])
+                        if row_id >= 0 and (allowed_ids is None or int(row_id) in allowed_ids)]
+                if len(hits) >= k or limit == self.index.ntotal:
+                    return hits[:k]
+                limit = min(self.index.ntotal, limit * 2)
 
 
 class IndexRegistry:
